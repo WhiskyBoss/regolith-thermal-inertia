@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>表壤熱慣量 Regolith Thermal Inertia</title>
+<style>
+:root{--bg:#171310;--card:#241d18;--ink:#f3e9dc;--mut:#c4b096;--acc:#ffb454;--acc2:#6fd3e7;--line:#4a3a2c}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#4a2c14,var(--bg));color:var(--ink);line-height:1.55}
+.wrap{max-width:1080px;margin:auto;padding:20px 16px 40px}h1{font-size:clamp(1.5rem,4vw,2.4rem);margin:.2em 0}h2{font-size:1.1rem;color:var(--acc);margin:.2em 0 .6em}
+.sub{color:var(--mut)}.grid{display:grid;grid-template-columns:320px 1fr;gap:16px}@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px}
+label{display:block;font-size:.9rem;margin:12px 0 2px}label b{float:right;color:var(--acc);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}button{background:#3a2a1c;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:7px 13px;margin:3px;cursor:pointer}
+button:hover,button.on{background:var(--acc);color:#241505;font-weight:700}canvas{width:100%;height:auto;background:#120e0b;border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}.stat{background:#17120e;border:1px solid var(--line);border-radius:10px;padding:10px}
+.stat .v{font-size:1.25rem;font-weight:800;color:var(--acc2);font-variant-numeric:tabular-nums}.stat .k{font-size:.8rem;color:var(--mut)}
+code,.eq{font-family:ui-monospace,Menlo,monospace;background:#120e0b;padding:2px 6px;border-radius:6px}
+.note{border-left:4px solid var(--acc);padding:8px 12px;background:#2c2115;border-radius:0 10px 10px 0}
+footer{color:var(--mut);font-size:.85rem;border-top:1px solid var(--line);padding-top:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>🌡️ 表壤熱慣量 <span style="color:var(--acc)">Regolith Thermal Inertia</span></h1>
+<p class="sub">一維熱傳導 Crank–Nicolson 模擬晝夜溫度曲線，並從<b>合成觀測</b>（synthetic observations，非真實衛星資料）反演熱慣量 I。月球、火星與小行星表面「白天多熱、夜晚多冷、峰值多晚」幾乎全由 I 決定。</p>
+</header>
+<div class="grid">
+<section class="card">
+<h2>控制</h2>
+<div>
+<button data-preset="moon">月球</button><button data-preset="mars">火星</button><button data-preset="asteroid">小行星 Bennu 類</button><button data-preset="rock">裸岩</button>
+</div>
+<label>真實熱慣量 I（tiu）<b id="vI"></b></label><input id="inI" type="range" min="1" max="3.3" step="0.01" value="1.7">
+<label>反照率 albedo<b id="vAlb"></b></label><input id="inAlb" type="range" min="0" max="0.7" step="0.01" value="0.12">
+<label>自轉週期（小時）<b id="vP"></b></label><input id="inP" type="range" min="2" max="720" step="1" value="708">
+<label>太陽常數 S₀（W/m²）<b id="vS"></b></label><input id="inS" type="range" min="100" max="2600" step="10" value="1361">
+<label>體積熱容 ρc（10⁵ J/m³/K）<b id="vR"></b></label><input id="inR" type="range" min="1" max="30" step="0.5" value="8">
+<label>合成觀測噪聲 σ（K）<b id="vN"></b></label><input id="inN" type="range" min="0" max="8" step="0.5" value="1.5">
+<p><button id="btnObs">🎲 重新產生合成觀測</button><button id="btnRet">🔍 反演熱慣量</button></p>
+<p class="note" id="retOut">按「反演」：以格點搜尋＋黃金分割，對每個候選 I 跑完整 Crank–Nicolson 正演，最小化與合成觀測的 RMS。</p>
+</section>
+<main>
+<section class="card"><h2>晝夜溫度曲線（合成觀測點 ●）</h2><canvas id="cv1" width="760" height="360"></canvas></section>
+<section class="card"><div class="stats" id="stats"></div></section>
+<section class="card"><h2>地下溫度剖面（正午／午夜）與趨膚深度</h2><canvas id="cv2" width="760" height="300"></canvas></section>
+</main>
+</div>
+<section class="card">
+<h2>物理模型（教學模型）</h2>
+<p>熱慣量 <span class="eq">I = √(kρc)</span>（tiu = J·m⁻²·K⁻¹·s<sup>−1/2</sup>）；熱擴散率 <span class="eq">κ = k/(ρc) = I²/(ρc)²</span>；趨膚深度 <span class="eq">δ = √(κP/π)</span>，P 為自轉週期。正弦表面溫度解析解：<span class="eq">T(z,t)=T̄+A·e<sup>−z/δ</sup>·cos(ωt−z/δ)</span>——振幅在 z=δ 處衰減至 e<sup>−1</sup>≈37%，相位落後 1 rad。</p>
+<p>數值正演解一維熱方程 <span class="eq">∂T/∂t = κ ∂²T/∂z²</span>，Crank–Nicolson 隱式格式（無條件穩定、二階精度）＋ Thomas 三對角求解。表面邊界為能量平衡：吸收太陽輻射 <span class="eq">(1−A)S₀·max(0,cos)</span> = 熱輻射 <span class="eq">εσT⁴</span>（線性化迭代）＋ 向下傳導；底部絕熱，深度取 6δ，預熱數個週期至週期穩態。</p>
+<p>熱參數 <span class="eq">Θ = I√ω/(εσT<sub>ss</sub>³)</span>：Θ≪1 表面近瞬時平衡（正午極熱、午夜極冷）；Θ≫1 晝夜溫差被抹平且峰值延後。反演即利用夜間溫度與峰值相位對 I 的敏感度——這正是 THEMIS／Diviner 等儀器的做法（此處觀測為<b>合成觀測</b>，含可調高斯噪聲，僅供教學）。</p>
+<p class="note">近似標示：均勻表壤、常數物性、赤道正午太陽、無大氣／地形遮蔽／溫度相依 k，屬教學模型；真實天體的 I 隨深度與溫度變化。</p>
+</section>
+<footer>免責聲明：本頁為非營利教育用途，內容為教學模型與近似（示意），合成觀測非真實量測資料，不構成科學研究或任務規劃依據。</footer>
+</div>
+<script>
+"use strict";
+var SIGMA=5.670374419e-8;
+function thermalInertia(k,rho,c){return Math.sqrt(k*rho*c);}
+function diffusivityFromI(I,rhoC){var x=I/rhoC;return x*x;}
+function conductivityFromI(I,rhoC){return I*I/rhoC;}
+function skinDepth(kappa,periodSec){return Math.sqrt(kappa*periodSec/Math.PI);}
+function analyticTemp(z,t,o){var d=skinDepth(o.kappa,o.period);return o.Tmean+o.A*Math.exp(-z/d)*Math.cos(2*Math.PI*t/o.period-z/d);}
+function thermalParameter(I,periodSec,Tss,eps){eps=eps||0.95;return I*Math.sqrt(2*Math.PI/periodSec)/(eps*SIGMA*Math.pow(Tss,3));}
+function thomas(a,b,c,d){var n=d.length,cp=new Array(n),dp=new Array(n),x=new Array(n),i,m;
+ cp[0]=c[0]/b[0];dp[0]=d[0]/b[0];
+ for(i=1;i<n;i++){m=b[i]-a[i]*cp[i-1];cp[i]=(i<n-1)?c[i]/m:0;dp[i]=(d[i]-a[i]*dp[i-1])/m;}
+ x[n-1]=dp[n-1];for(i=n-2;i>=0;i--)x[i]=dp[i]-cp[i]*x[i+1];return x;}
+/* Crank-Nicolson 1D conduction.
+   mode 'dirichlet': surface T=Tmean+A cos(wt) (analytic test)
+   mode 'flux': radiative energy-balance surface, solar forcing.
+   Returns last-period surface curve + noon/midnight profiles. */
+function solveCN(o){
+ var I=o.I,rhoC=o.rhoC,period=o.period,eps=o.eps||0.95;
+ var kappa=diffusivityFromI(I,rhoC),k=conductivityFromI(I,rhoC),delta=skinDepth(kappa,period);
+ var N=o.N||48,steps=o.steps||96,periods=o.periods||4,L=6*delta,dz=L/(N-1),dt=period/steps,r=kappa*dt/(dz*dz);
+ var S=o.S||1361,alb=o.albedo||0;
+ var Tmean=o.Tmean||Math.pow((1-alb)*S/Math.PI/(eps*SIGMA),0.25);
+ var T=[],i,s;for(i=0;i<N;i++)T.push(Tmean);
+ var surf=[],times=[],profNoon=null,profMid=null;
+ for(s=0;s<periods*steps;s++){
+  var tNext=(s+1)*dt,frac=((s+1)%steps)/steps;
+  var a=new Array(N).fill(0),b=new Array(N).fill(0),c=new Array(N).fill(0),d=new Array(N).fill(0);
+  for(i=1;i<N-1;i++){a[i]=-r/2;b[i]=1+r;c[i]=-r/2;d[i]=r/2*T[i-1]+(1-r)*T[i]+r/2*T[i+1];}
+  /* bottom: zero flux (mirror) */
+  a[N-1]=-r;b[N-1]=1+r;d[N-1]=r*T[N-2]+(1-r)*T[N-1];
+  if(o.mode==="dirichlet"){
+   b[0]=1;d[0]=Tmean+(o.A||50)*Math.cos(2*Math.PI*tNext/period);
+   T=thomas(a,b,c,d);
+  }else{
+   var Q=(1-alb)*S*Math.max(0,Math.cos(2*Math.PI*(frac-0.5)));
+   var Tref=T[0],iter;
+   for(iter=0;iter<2;iter++){
+    var h=4*eps*SIGMA*Math.pow(Tref,3),cap=rhoC*dz/(2*dt);
+    b[0]=cap+h+k/(2*dz);c[0]=-k/(2*dz);
+    d[0]=cap*T[0]+Q-eps*SIGMA*Math.pow(Tref,4)+h*Tref+k/(2*dz)*(T[1]-T[0]);
+    var Tn=thomas(a,b,c,d);Tref=Tn[0];
+   }
+   T=Tn;
+  }
+  if(s>=(periods-1)*steps){
+   times.push(frac);surf.push(T[0]);
+   if(Math.abs(frac-0.5)<0.5/steps)profNoon=T.slice();
+   if(frac<0.5/steps)profMid=T.slice();
+  }
+ }
+ var depths=[];for(i=0;i<N;i++)depths.push(i*dz);
+ return {times:times,surface:surf,depths:depths,profNoon:profNoon,profMid:profMid,
+  delta:delta,kappa:kappa,k:k,Tmean:Tmean,
+  Tmax:Math.max.apply(null,surf),Tmin:Math.min.apply(null,surf)};
+}
+function diurnalCurve(p){return solveCN({I:p.I,rhoC:p.rhoC,period:p.period,S:p.S,albedo:p.albedo,mode:"flux",N:p.N,steps:p.steps,periods:p.periods});}
+function seededRng(seed){var s=seed>>>0||1;return function(){s=(s*1664525+1013904223)>>>0;return s/4294967296;};}
+function syntheticObs(p,noise,seed,nObs){
+ var cur=diurnalCurve(p),rng=seededRng(seed||12345),obs=[],n=nObs||24,i;
+ for(i=0;i<n;i++){var idx=Math.floor(i/n*cur.surface.length)%cur.surface.length;
+  var g=0;if(noise>0){var u=Math.max(rng(),1e-12),v=rng();g=noise*Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+  obs.push({frac:cur.times[idx],T:cur.surface[idx]+g});}
+ return obs;
+}
+function rmsForI(I,obs,tmpl){
+ var cur=diurnalCurve({I:I,rhoC:tmpl.rhoC,period:tmpl.period,S:tmpl.S,albedo:tmpl.albedo,N:tmpl.N,steps:tmpl.steps,periods:tmpl.periods});
+ var se=0,i;for(i=0;i<obs.length;i++){var L=cur.surface.length,idx=((Math.round(obs[i].frac*L)-1)%L+L)%L;var e=cur.surface[idx]-obs[i].T;se+=e*e;}
+ return Math.sqrt(se/obs.length);
+}
+function retrieveI(obs,tmpl){
+ var lo=Math.log(10),hi=Math.log(3000),M=25,best=null,bestR=1e99,i;
+ for(i=0;i<M;i++){var I=Math.exp(lo+(hi-lo)*i/(M-1)),r=rmsForI(I,obs,tmpl);
+  if(r<bestR){bestR=r;best=i;}}
+ var a=Math.exp(lo+(hi-lo)*Math.max(0,best-1)/(M-1)),b=Math.exp(lo+(hi-lo)*Math.min(M-1,best+1)/(M-1));
+ var gr=(Math.sqrt(5)-1)/2,x1=Math.exp(Math.log(b)-gr*(Math.log(b)-Math.log(a))),x2=Math.exp(Math.log(a)+gr*(Math.log(b)-Math.log(a)));
+ var f1=rmsForI(x1,obs,tmpl),f2=rmsForI(x2,obs,tmpl);
+ for(i=0;i<14;i++){if(f1<f2){b=x2;x2=x1;f2=f1;x1=Math.exp(Math.log(b)-gr*(Math.log(b)-Math.log(a)));f1=rmsForI(x1,obs,tmpl);}
+  else{a=x1;x1=x2;f1=f2;x2=Math.exp(Math.log(a)+gr*(Math.log(b)-Math.log(a)));f2=rmsForI(x2,obs,tmpl);}}
+ var Iest=Math.sqrt(a*b);return {I:Iest,rms:rmsForI(Iest,obs,tmpl)};
+}
+var state={obs:[],seed:7,retrieved:null,curve:null};
+function params(){return{I:Math.pow(10,parseFloat(document.getElementById("inI").value)),
+ albedo:parseFloat(document.getElementById("inAlb").value),
+ period:parseFloat(document.getElementById("inP").value)*3600,
+ S:parseFloat(document.getElementById("inS").value),
+ rhoC:parseFloat(document.getElementById("inR").value)*1e5};}
+function fmt(x,d){return x.toFixed(d===undefined?1:d);}
+function axes(ctx,W,H,x0,x1,y0,y1,xl,yl){ctx.strokeStyle="#4a3a2c";ctx.fillStyle="#c4b096";ctx.font="12px sans-serif";
+ ctx.strokeRect(52,14,W-70,H-52);ctx.fillText(xl,W/2-30,H-8);ctx.save();ctx.translate(14,H/2);ctx.rotate(-Math.PI/2);ctx.fillText(yl,-20,0);ctx.restore();
+ ctx.fillText(fmt(y1,0),8,24);ctx.fillText(fmt(y0,0),8,H-38);ctx.fillText(fmt(x0,2),48,H-24);ctx.fillText(fmt(x1,2),W-52,H-24);
+ return function(x,y){return[52+(x-x0)/(x1-x0)*(W-70),14+(y1-y)/(y1-y0)*(H-52)];};}
+function draw(){
+ var p=params(),cur=diurnalCurve(p);state.curve=cur;
+ document.getElementById("vI").textContent=fmt(p.I,0)+" tiu";
+ document.getElementById("vAlb").textContent=fmt(p.albedo,2);
+ document.getElementById("vP").textContent=fmt(p.period/3600,0)+" h";
+ document.getElementById("vS").textContent=fmt(p.S,0);
+ document.getElementById("vR").textContent=fmt(p.rhoC/1e5,1);
+ document.getElementById("vN").textContent=fmt(parseFloat(document.getElementById("inN").value),1)+" K";
+ var Tss=Math.pow((1-p.albedo)*p.S/(0.95*SIGMA),0.25);
+ var peakI=cur.surface.indexOf(cur.Tmax);
+ var stats=[["正午峰值 Tmax",fmt(cur.Tmax,0)+" K"],["午夜 Tmin",fmt(cur.Tmin,0)+" K"],
+  ["晝夜溫差",fmt(cur.Tmax-cur.Tmin,0)+" K"],["峰值地方時",fmt(cur.times[peakI]*24,1)+" 時"],
+  ["趨膚深度 δ",cur.delta>=0.1?fmt(cur.delta,2)+" m":fmt(cur.delta*100,1)+" cm"],
+  ["熱參數 Θ",fmt(thermalParameter(p.I,p.period,Tss),2)],
+  ["熱導率 k",cur.k.toExponential(2)+" W/m/K"],
+  ["反演 I",state.retrieved?fmt(state.retrieved.I,0)+" tiu":"—"]];
+ document.getElementById("stats").innerHTML=stats.map(function(s){return '<div class="stat"><div class="v">'+s[1]+'</div><div class="k">'+s[0]+"</div></div>";}).join("");
+ try{
+  var cv=document.getElementById("cv1"),ctx=cv.getContext&&cv.getContext("2d");
+  if(ctx){ctx.clearRect(0,0,cv.width,cv.height);
+   var y0=Math.floor((cur.Tmin-15)/20)*20,y1=Math.ceil((cur.Tmax+15)/20)*20;
+   var F=axes(ctx,cv.width,cv.height,0,1,y0,y1,"地方時（週期分率，0.5=正午）","表面溫度 K");
+   ctx.strokeStyle="#ffb454";ctx.lineWidth=2.5;ctx.beginPath();
+   cur.times.forEach(function(t,i){var q=F(t,cur.surface[i]);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});ctx.stroke();
+   ctx.fillStyle="#6fd3e7";state.obs.forEach(function(o){var q=F(o.frac,o.T);ctx.beginPath();ctx.arc(q[0],q[1],3.5,0,7);ctx.fill();});
+   ctx.fillStyle="#c4b096";ctx.fillText("— 正演曲線   ● 合成觀測",60,30);}
+  var cv2=document.getElementById("cv2"),c2=cv2.getContext&&cv2.getContext("2d");
+  if(c2&&cur.profNoon){c2.clearRect(0,0,cv2.width,cv2.height);
+   var all=cur.profNoon.concat(cur.profMid),lo=Math.min.apply(null,all)-5,hi=Math.max.apply(null,all)+5;
+   var G=axes(c2,cv2.width,cv2.height,lo,hi,6,0,"溫度 K","深度 z/δ");
+   [["#ffb454",cur.profNoon,"正午"],["#6fd3e7",cur.profMid,"午夜"]].forEach(function(sr){
+    c2.strokeStyle=sr[0];c2.lineWidth=2.5;c2.beginPath();
+    sr[1].forEach(function(T,i){var q=G(T,cur.depths[i]/cur.delta);i?c2.lineTo(q[0],q[1]):c2.moveTo(q[0],q[1]);});c2.stroke();
+    c2.fillStyle=sr[0];c2.fillText(sr[2],cv2.width-90,sr[2]==="正午"?30:48);});}
+ }catch(e){}
+}
+function makeObs(){var p=params();state.obs=syntheticObs(p,parseFloat(document.getElementById("inN").value),state.seed);state.retrieved=null;draw();}
+var PRESETS={moon:{I:50,alb:0.12,P:708,S:1361,R:8},mars:{I:200,alb:0.25,P:24.7,S:590,R:9},
+ asteroid:{I:300,alb:0.045,P:4.3,S:1361,R:10},rock:{I:2000,alb:0.2,P:24,S:1361,R:20}};
+function init(){
+ ["inI","inAlb","inP","inS","inR","inN"].forEach(function(id){document.getElementById(id).addEventListener("input",draw);});
+ document.querySelectorAll("[data-preset]").forEach(function(btn){btn.addEventListener("click",function(){
+  var pr=PRESETS[btn.getAttribute("data-preset")];
+  document.getElementById("inI").value=Math.log10(pr.I);document.getElementById("inAlb").value=pr.alb;
+  document.getElementById("inP").value=pr.P;document.getElementById("inS").value=pr.S;document.getElementById("inR").value=pr.R;
+  state.seed++;makeObs();});});
+ document.getElementById("btnObs").addEventListener("click",function(){state.seed+=13;makeObs();});
+ document.getElementById("btnRet").addEventListener("click",function(){
+  var p=params(),out=document.getElementById("retOut");out.textContent="反演中…";
+  setTimeout(function(){var r=retrieveI(state.obs,p);state.retrieved=r;
+   out.innerHTML="反演結果：I ≈ <b>"+fmt(r.I,0)+" tiu</b>（真實 "+fmt(p.I,0)+" tiu，誤差 "+fmt(Math.abs(r.I-p.I)/p.I*100,1)+"%，RMS "+fmt(r.rms,2)+" K）。噪聲越大、觀測越少，誤差越大——試著把 σ 拉高再反演。";
+   draw();},10);});
+ makeObs();
+}
+window.__app={thermalInertia:thermalInertia,diffusivityFromI:diffusivityFromI,conductivityFromI:conductivityFromI,
+ skinDepth:skinDepth,analyticTemp:analyticTemp,thermalParameter:thermalParameter,solveCN:solveCN,
+ diurnalCurve:diurnalCurve,syntheticObs:syntheticObs,retrieveI:retrieveI,rmsForI:rmsForI,state:state,params:params};
+init();
+</script>
+</body>
+</html>
